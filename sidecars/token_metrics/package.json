@@ -1,6 +1,6 @@
 {
   "name": "token_metrics",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "type": "module",
   "description": "Read-only local token speed, TTFT, cache hit rate and usage sidecar for Antigravity"
 }

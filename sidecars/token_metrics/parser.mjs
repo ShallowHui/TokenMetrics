@@ -898,7 +898,7 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
     summary,
     byModel,
     daily,
-    conversations: convRecords.slice(0, 60),
+    conversations: convRecords,
     etag,
     updatedAt: Date.now(),
   };

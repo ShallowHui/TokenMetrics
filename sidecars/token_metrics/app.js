@@ -6,6 +6,7 @@
 (() => {
   const POLL_ACTIVE_MS = 2000;
   const POLL_HIDDEN_MS = 30000;
+  const CONVS_DEFAULT_LIMIT = 30;
 
   const $ = (id) => document.getElementById(id);
 
@@ -38,6 +39,7 @@
     activeMetric: 'speed', // speed | ttft | cache | tokens
     turnsNewestFirst: true,
     convsSortBy: 'recent', // recent | tokens
+    convsExpanded: false,
     etag: '',
     data: null,
     pollTimer: null,
@@ -809,9 +811,13 @@
       list.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
     }
 
+    const canExpand = list.length > CONVS_DEFAULT_LIMIT;
+    const visible =
+      !canExpand || state.convsExpanded ? list : list.slice(0, CONVS_DEFAULT_LIMIT);
+
     const canJump = Boolean(window.sidecar?.ui?.toggleConversation);
 
-    $('convs-list').innerHTML = list
+    $('convs-list').innerHTML = visible
       .map((c) => {
         const mainTitle = c.displayTitle || c.title;
         const badgeHtml = c.isSubagent
@@ -867,6 +873,16 @@
         fetchMetrics({ force: true });
       });
     });
+
+    const moreBtn = $('btn-convs-more');
+    if (canExpand) {
+      moreBtn.classList.remove('hidden');
+      moreBtn.textContent = state.convsExpanded
+        ? `收起至前 ${CONVS_DEFAULT_LIMIT} 条`
+        : `显示全部（还有 ${list.length - CONVS_DEFAULT_LIMIT} 条）`;
+    } else {
+      moreBtn.classList.add('hidden');
+    }
   }
 
   function render() {
@@ -913,6 +929,7 @@
     state.scope = scope;
     state.inspectConvId = null;
     state.model = 'all';
+    state.convsExpanded = false;
     fetchMetrics({ force: true });
   }
 
@@ -938,11 +955,13 @@
     const btn = e.target.closest('.range-btn');
     if (!btn || !btn.dataset.range) return;
     state.range = btn.dataset.range;
+    state.convsExpanded = false;
     fetchMetrics({ force: true });
   });
 
   $('model-select').addEventListener('change', (e) => {
     state.model = e.target.value || 'all';
+    state.convsExpanded = false;
     fetchMetrics({ force: true });
   });
 
@@ -963,6 +982,11 @@
 
   $('btn-sort-convs').addEventListener('click', () => {
     state.convsSortBy = state.convsSortBy === 'recent' ? 'tokens' : 'recent';
+    if (state.data) renderConversations(state.data.conversations || [], state.data.totalDbCount || 0);
+  });
+
+  $('btn-convs-more').addEventListener('click', () => {
+    state.convsExpanded = !state.convsExpanded;
     if (state.data) renderConversations(state.data.conversations || [], state.data.totalDbCount || 0);
   });
 

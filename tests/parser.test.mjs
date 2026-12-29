@@ -450,4 +450,37 @@ describe('Token Metrics parser', () => {
     assert.equal(deletedParentDisplay.title, '子代理 · research');
     assert.equal(deletedParentDisplay.displayTitle, '子代理');
   });
+
+  it('returns all matching conversations without truncating at 60', () => {
+    const appDir = createFixtureDir();
+    tempDirs.push(appDir);
+    const now = Date.now();
+    const total = 65;
+
+    for (let i = 0; i < total; i++) {
+      const id = `conv-bulk-${String(i).padStart(4, '0')}`;
+      const db = new DatabaseSync(join(appDir, 'conversations', `${id}.db`));
+      db.exec(`
+        CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+      `);
+      db.prepare('INSERT INTO steps VALUES (?, ?)').run(1, encodeStepMeta({ createdAtMs: now - i * 1000 }));
+      db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+        0,
+        encodeGenMetadata({
+          uncachedInput: 100 + i,
+          cacheRead: 200,
+          outputTokens: 50,
+          ttftSec: 1.0,
+          streamSec: 1.0,
+          stepIndices: [1],
+        }),
+      );
+      db.close();
+    }
+
+    const g = buildGlobalMetrics(appDir, { range: 'all' });
+    assert.equal(g.conversationCount, total);
+    assert.equal(g.conversations.length, total);
+  });
 });
