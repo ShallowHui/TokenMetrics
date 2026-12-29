@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Metrics</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <!-- Single calm sticky control bar -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="scope-tabs" role="tablist" aria-label="统计范围">
+          <button type="button" id="btn-scope-current" class="scope-tab active" role="tab" aria-selected="true">当前对话</button>
+          <button type="button" id="btn-scope-global" class="scope-tab" role="tab" aria-selected="false">全局</button>
+        </div>
+
+        <div id="range-group" class="range-group hidden" role="group" aria-label="时间范围">
+          <button type="button" class="range-btn" data-range="today">今日</button>
+          <button type="button" class="range-btn active" data-range="7d">7天</button>
+          <button type="button" class="range-btn" data-range="30d">30天</button>
+          <button type="button" class="range-btn" data-range="all">全部</button>
+        </div>
+
+        <div class="spacer"></div>
+
+        <label id="model-filter-wrap" class="model-wrap hidden">
+          <span class="sr-only">筛选模型</span>
+          <select id="model-select" class="model-select" aria-label="筛选模型">
+            <option value="all">全部模型</option>
+          </select>
+        </label>
+
+        <button type="button" id="btn-refresh" class="refresh-btn" title="每 2 秒自动同步，点击立即刷新" aria-label="刷新数据">
+          <span id="live-dot" class="live-dot" aria-hidden="true"></span>
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62"/>
+            <path d="M13.5 2.75v2.75h-2.75"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Drill-down breadcrumb when inspecting a historical conversation -->
+      <div id="inspect-bar" class="inspect-bar hidden">
+        <button type="button" id="btn-back-global" class="back-btn">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 3.5 5.5 8 10 12.5"/>
+          </svg>
+          <span>返回全局</span>
+        </button>
+        <span id="inspect-title" class="inspect-title"></span>
+        <button type="button" id="btn-open-conv" class="subtle-action hidden">打开对话</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section id="state-view" class="state-view hidden" aria-live="polite"></section>
+
+      <div id="workspace" class="workspace hidden">
+        <!-- Context caption (conversation name or global summary count) -->
+        <div class="context-row">
+          <span id="context-title" class="context-title"></span>
+          <span id="context-meta" class="context-meta"></span>
+        </div>
+
+        <!-- Centerpiece: Unified Telemetry Stage (Hero readout + smooth Bézier curve + 4-metric dock) -->
+        <section class="stage" aria-label="实时遥测主视图">
+          <div class="hero">
+            <div class="hero-main">
+              <div class="hero-label-row">
+                <span id="hero-label" class="hero-label">输出速度</span>
+                <span id="hero-note" class="hero-note"></span>
+              </div>
+              <div class="hero-figure" id="hero-value">—</div>
+            </div>
+            <div class="hero-stats" id="hero-stats"></div>
+          </div>
+
+          <div class="chart-stage" id="chart-wrap">
+            <svg id="chart-svg" class="chart-svg"></svg>
+            <div id="chart-tooltip" class="chart-tooltip hidden"></div>
+          </div>
+
+          <!-- Seamless 4-metric architectural dock -->
+          <div class="metric-dock" role="tablist" aria-label="核心指标切换">
+            <button type="button" class="dock-cell active" data-metric="speed" role="tab" aria-selected="true">
+              <span class="dock-label">输出速度</span>
+              <span class="dock-val" id="dock-speed-val">—</span>
+              <span class="dock-sub" id="dock-speed-sub">—</span>
+            </button>
+            <button type="button" class="dock-cell" data-metric="ttft" role="tab" aria-selected="false">
+              <span class="dock-label">首字延迟</span>
+              <span class="dock-val" id="dock-ttft-val">—</span>
+              <span class="dock-sub" id="dock-ttft-sub">—</span>
+            </button>
+            <button type="button" class="dock-cell" data-metric="cache" role="tab" aria-selected="false">
+              <span class="dock-label">缓存命中</span>
+              <span class="dock-val" id="dock-cache-val">—</span>
+              <span class="dock-sub" id="dock-cache-sub">—</span>
+            </button>
+            <button type="button" class="dock-cell" data-metric="tokens" role="tab" aria-selected="false">
+              <span class="dock-label">Token 总量</span>
+              <span class="dock-val" id="dock-tokens-val">—</span>
+              <span class="dock-sub" id="dock-tokens-sub">—</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Open Section: Token Composition -->
+        <section class="section" aria-label="Token 构成">
+          <div class="section-head">
+            <h2 class="section-title">Token 构成</h2>
+            <span id="comp-total" class="section-meta"></span>
+          </div>
+          <div id="comp-bar" class="comp-bar" role="img" aria-label="Token 占比条"></div>
+          <div id="comp-grid" class="comp-grid"></div>
+        </section>
+
+        <!-- Open Section: Model Comparison -->
+        <section id="models-section" class="section hidden" aria-label="模型对比">
+          <div class="section-head">
+            <h2 class="section-title">模型对比</h2>
+            <span class="section-meta">点击筛选</span>
+          </div>
+          <div id="models-list" class="ledger"></div>
+        </section>
+
+        <!-- Open Section: Turn-by-turn Ledger (Current Conversation) -->
+        <section id="turns-section" class="section" aria-label="调用记录">
+          <div class="section-head">
+            <h2 class="section-title">调用记录</h2>
+            <div class="section-controls">
+              <span id="turns-count" class="section-meta"></span>
+              <button type="button" id="btn-sort-turns" class="subtle-action">最新在前</button>
+            </div>
+          </div>
+          <div id="turns-list" class="ledger"></div>
+        </section>
+
+        <!-- Open Section: Conversations Ledger (Global Mode) -->
+        <section id="convs-section" class="section hidden" aria-label="对话明细">
+          <div class="section-head">
+            <h2 class="section-title">对话明细</h2>
+            <div class="section-controls">
+              <span id="convs-count" class="section-meta"></span>
+              <button type="button" id="btn-sort-convs" class="subtle-action">按最近</button>
+            </div>
+          </div>
+          <div id="convs-list" class="ledger"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

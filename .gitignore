@@ -1,0 +1,24 @@
+# Build & release archives
+dist/
+*.zip
+*.tgz
+
+# Dependencies (plugin itself is zero-dependency)
+node_modules/
+
+# Logs & local runtime artifacts
+*.log
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*.swo
