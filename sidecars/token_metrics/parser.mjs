@@ -215,40 +215,137 @@ function openReadOnlyDb(dbPath) {
   return db;
 }
 
-let summariesCache = { key: '', map: new Map() };
+let summariesCache = { appDataDir: '', key: '', map: new Map() };
 
-export function readConversationSummaries(appDataDir) {
+function getSummariesResult(appDataDir) {
   const dbPath = join(appDataDir, 'conversation_summaries.db');
   const fp = dbFingerprint(dbPath);
-  if (!fp) return new Map();
-  if (summariesCache.key === fp.key) return summariesCache.map;
+  if (!fp) return { key: '', map: new Map() };
+  if (summariesCache.appDataDir === appDataDir && summariesCache.key === fp.key) {
+    return summariesCache;
+  }
 
   const map = new Map();
   let db;
   try {
     db = openReadOnlyDb(dbPath);
-    const rows = db
-      .prepare('SELECT conversation_id, title, preview, last_modified_time, step_count FROM conversation_summaries')
-      .all();
+    const cols = new Set(
+      db
+        .prepare('PRAGMA table_info(conversation_summaries)')
+        .all()
+        .map((c) => String(c.name)),
+    );
+    const selectCols = [
+      'conversation_id',
+      'title',
+      'preview',
+      'last_modified_time',
+      'step_count',
+      cols.has('agent_name') ? 'agent_name' : "'' AS agent_name",
+      cols.has('parent_conversation_id') ? 'parent_conversation_id' : "'' AS parent_conversation_id",
+      cols.has('nesting_depth') ? 'nesting_depth' : '0 AS nesting_depth',
+    ];
+    const rows = db.prepare(`SELECT ${selectCols.join(', ')} FROM conversation_summaries`).all();
     for (const r of rows) {
       if (!r || !r.conversation_id) continue;
       const title = (r.title && String(r.title).trim()) || (r.preview && String(r.preview).trim()) || '';
       const parsedTime = r.last_modified_time ? Date.parse(String(r.last_modified_time)) : 0;
       map.set(String(r.conversation_id), {
         title,
+        agentName: r.agent_name ? String(r.agent_name).trim() : '',
+        parentConversationId: r.parent_conversation_id ? String(r.parent_conversation_id).trim() : '',
+        nestingDepth: Number(r.nesting_depth) || 0,
         stepCount: Number(r.step_count) || 0,
         lastModifiedMs: Number.isFinite(parsedTime) ? parsedTime : 0,
       });
     }
-    summariesCache = { key: fp.key, map };
+    summariesCache = { appDataDir, key: fp.key, map };
   } catch {
-    return summariesCache.map;
+    return summariesCache;
   } finally {
     if (db) {
       try { db.close(); } catch {}
     }
   }
-  return map;
+  return summariesCache;
+}
+
+export function readConversationSummaries(appDataDir) {
+  return getSummariesResult(appDataDir).map;
+}
+
+function findAncestorTitle(summaries, startParentId) {
+  let cur = startParentId;
+  const visited = new Set();
+  for (let depth = 0; depth < 8 && cur && !visited.has(cur); depth++) {
+    visited.add(cur);
+    const parent = summaries.get(cur);
+    if (!parent) break;
+    if (parent.title) return parent.title;
+    cur = parent.parentConversationId;
+  }
+  return '';
+}
+
+export function resolveConversationDisplay(summaries, convId, fallbackParentId = '') {
+  const meta = convId ? summaries.get(convId) : null;
+  const ownTitle = meta?.title || '';
+  const agentName = meta?.agentName || '';
+  const parentId = meta?.parentConversationId || fallbackParentId || '';
+  const isSubagent = Boolean((meta?.nestingDepth || 0) > 0 || agentName || parentId);
+
+  if (ownTitle) {
+    return {
+      title: ownTitle,
+      displayTitle: ownTitle,
+      parentTitle: '',
+      agentName,
+      parentConversationId: parentId,
+      isSubagent,
+    };
+  }
+
+  const parentTitle = parentId ? findAncestorTitle(summaries, parentId) : '';
+  if (parentTitle && agentName) {
+    return {
+      title: `${parentTitle} · ${agentName}`,
+      displayTitle: parentTitle,
+      parentTitle,
+      agentName,
+      parentConversationId: parentId,
+      isSubagent: true,
+    };
+  }
+  if (agentName) {
+    return {
+      title: `子代理 · ${agentName}`,
+      displayTitle: '子代理',
+      parentTitle: '',
+      agentName,
+      parentConversationId: parentId,
+      isSubagent: true,
+    };
+  }
+  if (parentTitle) {
+    return {
+      title: `${parentTitle} · 子会话`,
+      displayTitle: parentTitle,
+      parentTitle,
+      agentName: '',
+      parentConversationId: parentId,
+      isSubagent: true,
+    };
+  }
+
+  const fallback = convId ? `未命名对话 (${convId.slice(0, 8)})` : '当前对话';
+  return {
+    title: fallback,
+    displayTitle: fallback,
+    parentTitle: '',
+    agentName: '',
+    parentConversationId: parentId,
+    isSubagent,
+  };
 }
 
 const convCache = new Map();
@@ -442,7 +539,26 @@ export function parseConversationDb(appDataDir, convId) {
       };
     });
 
-    const entry = { key: fp.key, lastModifiedMs: fp.lastModifiedMs, turns };
+    let parentRefConvId = '';
+    try {
+      const hasParentRefs = db
+        .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type='table' AND name='parent_references'")
+        .get();
+      if (hasParentRefs) {
+        const prRow = db.prepare('SELECT data FROM parent_references ORDER BY idx ASC LIMIT 1').get();
+        if (prRow?.data) {
+          const prFields = decodeWire(prRow.data);
+          const rootConv = getUtf8(prFields, 6);
+          const directParent = getUtf8(prFields, 1);
+          const candidate = rootConv || directParent;
+          if (/^[A-Za-z0-9_-]{8,128}$/.test(candidate)) {
+            parentRefConvId = candidate;
+          }
+        }
+      }
+    } catch {}
+
+    const entry = { key: fp.key, lastModifiedMs: fp.lastModifiedMs, parentRefConvId, turns };
     convCache.set(convId, entry);
     return entry;
   } catch {
@@ -665,9 +781,9 @@ function groupByDay(turns) {
 }
 
 export function buildConversationMetrics(appDataDir, convId, { model = 'all' } = {}) {
-  const summaries = readConversationSummaries(appDataDir);
-  const meta = summaries.get(convId);
+  const { map: summaries } = getSummariesResult(appDataDir);
   const parsed = parseConversationDb(appDataDir, convId);
+  const display = resolveConversationDisplay(summaries, convId, parsed?.parentRefConvId || '');
   const allTurns = parsed ? parsed.turns : [];
 
   const availableModels = [...new Set(allTurns.map((t) => t.model))].sort();
@@ -681,14 +797,16 @@ export function buildConversationMetrics(appDataDir, convId, { model = 'all' } =
     convId || '',
     model || 'all',
     parsed?.key || 'none',
-    meta?.title || '',
+    display.title,
   ]);
   const etag = createHash('sha256').update(etagInput).digest('hex').slice(0, 20);
 
   return {
     scope: 'current',
     conversationId: convId || null,
-    conversationTitle: meta?.title || '',
+    conversationTitle: display.title,
+    isSubagent: display.isSubagent,
+    agentName: display.agentName,
     exists: Boolean(parsed),
     model: model || 'all',
     availableModels,
@@ -701,7 +819,7 @@ export function buildConversationMetrics(appDataDir, convId, { model = 'all' } =
 }
 
 export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } = {}) {
-  const summaries = readConversationSummaries(appDataDir);
+  const { key: summariesKey, map: summaries } = getSummariesResult(appDataDir);
   const ids = listConversationIds(appDataDir);
   const cutoff = rangeCutoffMs(range);
 
@@ -723,7 +841,7 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
     if (!modelTurns.length) continue;
 
     const agg = aggregateTurns(modelTurns);
-    const meta = summaries.get(id);
+    const display = resolveConversationDisplay(summaries, id, parsed.parentRefConvId || '');
     const lastTs = modelTurns.reduce((mx, t) => Math.max(mx, t.timestampMs || 0), parsed.lastModifiedMs);
     const modelCounts = new Map();
     for (const t of modelTurns) {
@@ -733,7 +851,11 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
 
     convRecords.push({
       conversationId: id,
-      title: meta?.title || id.slice(0, 8),
+      title: display.title,
+      displayTitle: display.displayTitle,
+      agentName: display.agentName,
+      isSubagent: display.isSubagent,
+      parentConversationId: display.parentConversationId,
       primaryModel,
       lastModifiedMs: lastTs,
       callCount: agg.callCount,
@@ -753,7 +875,7 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
 
   convRecords.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
 
-  const etagInput = JSON.stringify(['global', range, model, fpParts.sort()]);
+  const etagInput = JSON.stringify(['global', range, model, summariesKey, fpParts.sort()]);
   const etag = createHash('sha256').update(etagInput).digest('hex').slice(0, 20);
 
   return {

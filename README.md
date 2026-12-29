@@ -49,7 +49,7 @@
 
 > **注意**：Antigravity 仅在**全局插件目录**（`~/.gemini/config/plugins/`）下运行 Sidecar 插件，请勿仅安装到工作区 `.agents/plugins/`。
 
-1. 前往本仓库 **Releases** 页面下载最新的 `token-metrics-v1.3.0.zip` 压缩包。
+1. 前往本仓库 **Releases** 页面下载最新的 `token-metrics-v*.zip` 压缩包。
 2. 将压缩包解压到 Antigravity 全局插件目录：
    - **Windows**：`%USERPROFILE%\.gemini\config\plugins\`
    - **macOS / Linux**：`~/.gemini/config/plugins/`

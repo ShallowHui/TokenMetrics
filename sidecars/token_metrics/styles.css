@@ -751,7 +751,7 @@ button { cursor: pointer; }
 
 .row-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
@@ -759,7 +759,7 @@ button { cursor: pointer; }
 
 .row-id {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
   min-width: 0;
   flex: 1 1 auto;
@@ -780,6 +780,23 @@ button { cursor: pointer; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+
+.sub-badge {
+  flex: none;
+  max-width: 116px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--ink-muted);
+  background: var(--surface-active);
+  border: 1px solid var(--hairline);
 }
 
 .row-metrics {

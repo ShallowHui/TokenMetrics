@@ -10,6 +10,7 @@ import {
   buildGlobalMetrics,
   decodeWire,
   parseConversationDb,
+  resolveConversationDisplay,
 } from '../sidecars/token_metrics/parser.mjs';
 
 // ---------------------------------------------------------------------------
@@ -345,5 +346,107 @@ describe('Token Metrics parser', () => {
     const gAll = buildGlobalMetrics(appDir, { range: 'all' });
     assert.equal(gAll.conversationCount, 2);
     assert.equal(gAll.summary.callCount, 3);
+  });
+
+  it('resolves subagent and parent_references conversation titles cleanly', () => {
+    const appDir = createFixtureDir();
+    tempDirs.push(appDir);
+
+    const parentId = 'parent-conv-11111111';
+    const subSummaryId = 'sub-agent-22222222';
+    const nestedSubId = 'nested-sub-33333333';
+    const parentRefSubId = 'parentref-44444444';
+    const orphanId = 'orphan-db-55555555';
+    const now = Date.now();
+
+    const sumDb = new DatabaseSync(join(appDir, 'conversation_summaries.db'));
+    sumDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        preview TEXT NOT NULL DEFAULT '',
+        last_modified_time TEXT NOT NULL DEFAULT '',
+        step_count INTEGER NOT NULL DEFAULT 0,
+        agent_name TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    const insSum = sumDb.prepare(
+      'INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    insSum.run(parentId, 'Main Feature Design', '', new Date(now).toISOString(), 10, '', '', 0);
+    insSum.run(subSummaryId, '', '', new Date(now).toISOString(), 4, 'browser', parentId, 1);
+    insSum.run(nestedSubId, '', '', new Date(now).toISOString(), 2, 'research', subSummaryId, 2);
+    sumDb.close();
+
+    const makeConvDb = (convId, { parentRefRootId = '' } = {}) => {
+      const db = new DatabaseSync(join(appDir, 'conversations', `${convId}.db`));
+      db.exec(`
+        CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+        CREATE TABLE parent_references (idx INTEGER PRIMARY KEY, data BLOB);
+      `);
+      db.prepare('INSERT INTO steps VALUES (?, ?)').run(1, encodeStepMeta({ createdAtMs: now }));
+      db.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+        0,
+        encodeGenMetadata({
+          uncachedInput: 1000,
+          cacheRead: 4000,
+          outputTokens: 200,
+          ttftSec: 1.0,
+          streamSec: 2.0,
+          stepIndices: [1],
+        }),
+      );
+      if (parentRefRootId) {
+        const prBlob = Buffer.concat([
+          fieldBytes(1, Buffer.from('traj-uuid-00000000', 'utf8')),
+          fieldBytes(6, Buffer.from(parentRefRootId, 'utf8')),
+        ]);
+        db.prepare('INSERT INTO parent_references VALUES (?, ?)').run(0, prBlob);
+      }
+      db.close();
+    };
+
+    makeConvDb(parentId);
+    makeConvDb(subSummaryId);
+    makeConvDb(nestedSubId);
+    makeConvDb(parentRefSubId, { parentRefRootId: parentId });
+    makeConvDb(orphanId);
+
+    const globalData = buildGlobalMetrics(appDir, { range: 'all' });
+    const byId = new Map(globalData.conversations.map((c) => [c.conversationId, c]));
+
+    assert.equal(byId.get(parentId).title, 'Main Feature Design');
+    assert.equal(byId.get(parentId).isSubagent, false);
+
+    assert.equal(byId.get(subSummaryId).title, 'Main Feature Design · browser');
+    assert.equal(byId.get(subSummaryId).displayTitle, 'Main Feature Design');
+    assert.equal(byId.get(subSummaryId).agentName, 'browser');
+    assert.equal(byId.get(subSummaryId).isSubagent, true);
+
+    assert.equal(byId.get(nestedSubId).title, 'Main Feature Design · research');
+    assert.equal(byId.get(nestedSubId).isSubagent, true);
+
+    assert.equal(byId.get(parentRefSubId).title, 'Main Feature Design · 子会话');
+    assert.equal(byId.get(parentRefSubId).displayTitle, 'Main Feature Design');
+    assert.equal(byId.get(parentRefSubId).isSubagent, true);
+
+    assert.equal(byId.get(orphanId).title, '未命名对话 (orphan-d)');
+    assert.equal(byId.get(orphanId).isSubagent, false);
+
+    // Current scope on a subagent also resolves its full composite title
+    const curSub = buildConversationMetrics(appDir, subSummaryId);
+    assert.equal(curSub.conversationTitle, 'Main Feature Design · browser');
+    assert.equal(curSub.isSubagent, true);
+
+    // Subagent whose parent is deleted falls back to agent name
+    const deletedParentDisplay = resolveConversationDisplay(
+      new Map([[subSummaryId, { title: '', agentName: 'research', parentConversationId: 'gone-11111111', nestingDepth: 1 }]]),
+      subSummaryId,
+    );
+    assert.equal(deletedParentDisplay.title, '子代理 · research');
+    assert.equal(deletedParentDisplay.displayTitle, '子代理');
   });
 });

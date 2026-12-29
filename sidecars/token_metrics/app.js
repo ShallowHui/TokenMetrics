@@ -812,12 +812,17 @@
     const canJump = Boolean(window.sidecar?.ui?.toggleConversation);
 
     $('convs-list').innerHTML = list
-      .map(
-        (c) => `
+      .map((c) => {
+        const mainTitle = c.displayTitle || c.title;
+        const badgeHtml = c.isSubagent
+          ? `<span class="sub-badge" title="${esc(c.agentName ? `子代理: ${c.agentName}` : '子会话')}">${esc(c.agentName || '子会话')}</span>`
+          : '';
+        return `
         <div class="row clickable" data-conv="${esc(c.conversationId)}">
           <div class="row-top">
             <div class="row-id">
-              <span class="row-title" title="${esc(c.title)}">${esc(c.title)}</span>
+              <span class="row-title" title="${esc(c.title)}">${esc(mainTitle)}</span>
+              ${badgeHtml}
             </div>
             <div class="row-metrics">
               <span class="m-speed">${c.weightedStreamTps !== null ? `${fmtTps(c.weightedStreamTps)} /s` : '—'}</span>
@@ -845,8 +850,8 @@
             </div>
           </div>
         </div>
-      `
-      )
+      `;
+      })
       .join('');
 
     $('convs-list').querySelectorAll('.row').forEach((row) => {
