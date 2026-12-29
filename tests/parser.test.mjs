@@ -409,7 +409,7 @@ describe('Token Metrics parser', () => {
       db.close();
     };
 
-    makeConvDb(parentId);
+    makeConvDb(parentId, { parentRefRootId: parentId }); // self-referencing parent_references must NOT mark top-level conv as subagent
     makeConvDb(subSummaryId);
     makeConvDb(nestedSubId);
     makeConvDb(parentRefSubId, { parentRefRootId: parentId });
@@ -420,6 +420,7 @@ describe('Token Metrics parser', () => {
 
     assert.equal(byId.get(parentId).title, 'Main Feature Design');
     assert.equal(byId.get(parentId).isSubagent, false);
+    assert.equal(byId.get(parentId).parentConversationId, '');
 
     assert.equal(byId.get(subSummaryId).title, 'Main Feature Design · browser');
     assert.equal(byId.get(subSummaryId).displayTitle, 'Main Feature Design');

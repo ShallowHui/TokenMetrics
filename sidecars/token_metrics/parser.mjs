@@ -291,7 +291,19 @@ export function resolveConversationDisplay(summaries, convId, fallbackParentId =
   const meta = convId ? summaries.get(convId) : null;
   const ownTitle = meta?.title || '';
   const agentName = meta?.agentName || '';
-  const parentId = meta?.parentConversationId || fallbackParentId || '';
+  const summaryParentId =
+    meta?.parentConversationId && meta.parentConversationId !== convId ? meta.parentConversationId : '';
+  const hasSummaryIdentity = Boolean(
+    ownTitle || agentName || summaryParentId || (meta?.nestingDepth || 0) > 0,
+  );
+  const safeFallbackParent =
+    !hasSummaryIdentity &&
+    fallbackParentId &&
+    fallbackParentId !== convId &&
+    summaries.has(fallbackParentId)
+      ? fallbackParentId
+      : '';
+  const parentId = summaryParentId || safeFallbackParent;
   const isSubagent = Boolean((meta?.nestingDepth || 0) > 0 || agentName || parentId);
 
   if (ownTitle) {
@@ -549,10 +561,8 @@ export function parseConversationDb(appDataDir, convId) {
         if (prRow?.data) {
           const prFields = decodeWire(prRow.data);
           const rootConv = getUtf8(prFields, 6);
-          const directParent = getUtf8(prFields, 1);
-          const candidate = rootConv || directParent;
-          if (/^[A-Za-z0-9_-]{8,128}$/.test(candidate)) {
-            parentRefConvId = candidate;
+          if (rootConv && rootConv !== convId && /^[A-Za-z0-9_-]{8,128}$/.test(rootConv)) {
+            parentRefConvId = rootConv;
           }
         }
       }
