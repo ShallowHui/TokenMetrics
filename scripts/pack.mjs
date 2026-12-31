@@ -25,6 +25,7 @@ const RUNTIME_FILES = [
   'sidecars/token_metrics/sidecar.json',
   'sidecars/token_metrics/package.json',
   'sidecars/token_metrics/main.mjs',
+  'sidecars/token_metrics/pricing.mjs',
   'sidecars/token_metrics/parser.mjs',
   'sidecars/token_metrics/index.html',
   'sidecars/token_metrics/styles.css',

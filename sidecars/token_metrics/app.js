@@ -29,6 +29,7 @@
     ttft: { label: '首字延迟 (TTFT)', colorVar: 'var(--sig-ttft)' },
     cache: { label: '缓存命中率', colorVar: 'var(--sig-cache)' },
     tokens: { label: 'Token 总用量', colorVar: 'var(--sig-tokens)' },
+    cost: { label: '估算费用', colorVar: 'var(--sig-cost)' },
   };
 
   const state = {
@@ -36,10 +37,11 @@
     inspectConvId: null,
     range: '7d',
     model: 'all',
-    activeMetric: 'speed', // speed | ttft | cache | tokens
+    activeMetric: 'speed', // speed | ttft | cache | tokens | cost
     turnsNewestFirst: true,
-    convsSortBy: 'recent', // recent | tokens
+    convsSortBy: 'recent', // recent | tokens | cost
     convsExpanded: false,
+    pricingExpanded: false,
     etag: '',
     data: null,
     pollTimer: null,
@@ -115,6 +117,30 @@
   function fmtPct(ratio) {
     if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) return '—';
     return `${(ratio * 100).toFixed(1)}%`;
+  }
+
+  function fmtUsd(val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    if (val === 0) return '$0.00';
+    const abs = Math.abs(val);
+    if (abs < 0.0001) return '<$0.0001';
+    if (abs < 0.01) return `$${val.toFixed(4)}`;
+    if (abs < 1000) return `$${val.toFixed(2)}`;
+    return `$${val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function fmtUsdAxis(val) {
+    if (!Number.isFinite(val) || val <= 0) return '$0';
+    if (val < 0.001) return `$${val.toFixed(4)}`;
+    if (val < 0.1) return `$${val.toFixed(3)}`;
+    if (val < 10) return `$${val.toFixed(2)}`;
+    if (val < 100) return `$${val.toFixed(1)}`;
+    return `$${Math.round(val)}`;
+  }
+
+  function fmtRate(val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+    return `$${val.toFixed(4).replace(/\.?0+$/, '')}`;
   }
 
   function fmtTime(tsMs) {
@@ -352,13 +378,31 @@
         ['命中读取', fmtTokens(s.tokens.cacheRead)],
         ['未命中', fmtTokens(s.tokens.uncachedInput)],
       ];
-    } else {
+    } else if (metric === 'tokens') {
       heroHtml = `${esc(fmtTokens(s.tokens.total))}<span class="unit">tokens</span>`;
       heroNote = `${fmtExact(s.tokens.total)} 总计`;
       stats = [
         ['总输入', fmtTokens(s.tokens.input)],
         ['总输出', fmtTokens(s.tokens.output)],
         ['思考占比', s.tokens.output > 0 ? fmtPct(s.tokens.thinking / s.tokens.output) : '—'],
+      ];
+    } else {
+      const c = s.cost || {};
+      heroHtml =
+        c.total !== null && c.total !== undefined
+          ? `${esc(fmtUsd(c.total))}<span class="unit">USD</span>`
+          : '—';
+      if (c.pricedCalls === 0 && c.unpricedCalls > 0) {
+        heroNote = `当前 ${c.unpricedCalls} 次调用暂未收录定价`;
+      } else if (c.unpricedCalls > 0) {
+        heroNote = `部分估算 · 含 ${c.unpricedCalls} 次未定价`;
+      } else {
+        heroNote = '按官方 API 标准定价';
+      }
+      stats = [
+        ['输入费', fmtUsd(c.totalInput)],
+        ['输出费', fmtUsd(c.output)],
+        ['缓存已省', fmtUsd(c.cacheSavings)],
       ];
     }
 
@@ -391,6 +435,18 @@
     $('dock-tokens-val').textContent = fmtTokens(s.tokens.total);
     $('dock-tokens-sub').textContent = `输出 ${fmtTokens(s.tokens.output)}`;
 
+    const c = s.cost || {};
+    $('dock-cost-val').textContent = fmtUsd(c.total);
+    if (c.pricedCalls === 0 && c.unpricedCalls > 0) {
+      $('dock-cost-sub').textContent = `含 ${c.unpricedCalls} 次未定价`;
+    } else if (c.unpricedCalls > 0 && c.cacheSavings > 0) {
+      $('dock-cost-sub').textContent = `已省 ${fmtUsd(c.cacheSavings)} · ${c.unpricedCalls} 未定价`;
+    } else if (c.unpricedCalls > 0) {
+      $('dock-cost-sub').textContent = `含 ${c.unpricedCalls} 次未定价`;
+    } else {
+      $('dock-cost-sub').textContent = `已省 ${fmtUsd(c.cacheSavings)}`;
+    }
+
     document.querySelectorAll('.dock-cell').forEach((btn) => {
       const isAct = btn.dataset.metric === metric;
       btn.classList.toggle('active', isAct);
@@ -414,7 +470,8 @@
         if (metric === 'speed') value = item.streamTps;
         else if (metric === 'ttft') value = item.ttftSec;
         else if (metric === 'cache') value = item.cacheHitRate !== null ? item.cacheHitRate * 100 : null;
-        else value = item.totalTokens;
+        else if (metric === 'tokens') value = item.totalTokens;
+        else value = item.cost?.priced ? item.cost.totalCost : null;
         return {
           label: `#${item.turnNo}`,
           title: `第 ${item.turnNo} 轮  ${fmtTime(item.timestampMs)}`,
@@ -427,7 +484,8 @@
       if (metric === 'speed') value = item.weightedStreamTps;
       else if (metric === 'ttft') value = item.medianTtftSec;
       else if (metric === 'cache') value = item.cacheHitRate !== null ? item.cacheHitRate * 100 : null;
-      else value = item.tokens.total;
+      else if (metric === 'tokens') value = item.tokens.total;
+      else value = item.cost?.total ?? null;
       return {
         label: item.date.slice(5),
         title: `${item.date}  ${item.callCount} 次调用`,
@@ -440,14 +498,15 @@
     const validValues = points.map((p) => p.value).filter((v) => v !== null && Number.isFinite(v));
     if (!points.length || !validValues.length) {
       svg.setAttribute('viewBox', '0 0 300 120');
-      svg.innerHTML = `<text x="150" y="64" text-anchor="middle" fill="var(--ink-muted)" font-size="12">暂无可绘制的趋势数据</text>`;
+      const emptyMsg = metric === 'cost' ? '暂无已定价的费用趋势数据' : '暂无可绘制的趋势数据';
+      svg.innerHTML = `<text x="150" y="64" text-anchor="middle" fill="var(--ink-muted)" font-size="12">${emptyMsg}</text>`;
       return;
     }
 
     const rect = wrap.getBoundingClientRect();
     const W = Math.max(280, Math.round((rect.width || 420) - 24));
     const H = 142;
-    const pad = { top: 12, right: 8, bottom: 22, left: 38 };
+    const pad = { top: 12, right: 8, bottom: 22, left: metric === 'cost' ? 50 : 38 };
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
 
@@ -460,13 +519,15 @@
       if (metric === 'speed') return `${Math.round(v)}`;
       if (metric === 'ttft') return v < 1 ? `${Math.round(v * 1000)}m` : `${v.toFixed(1)}s`;
       if (metric === 'cache') return `${Math.round(v)}%`;
+      if (metric === 'cost') return fmtUsdAxis(v);
       return fmtTokens(v);
     };
 
     const yPos = (v) => pad.top + ch - (Math.max(0, v) / maxVal) * ch;
+    const isStackedBar = metric === 'tokens' || metric === 'cost';
     const xPos = (i) => {
       if (points.length === 1) return pad.left + cw / 2;
-      if (metric === 'tokens' || !isCurrent) {
+      if (isStackedBar || !isCurrent) {
         const step = cw / points.length;
         return pad.left + step * i + step / 2;
       }
@@ -508,14 +569,23 @@
       );
     }
 
-    if (metric === 'tokens') {
+    if (isStackedBar) {
       const barW = Math.max(4, Math.min(24, (cw / points.length) * 0.62));
       points.forEach((p, i) => {
         const x = xPos(i) - barW / 2;
         const r = p.raw;
-        const cacheR = isCurrent ? r.cacheRead : r.tokens.cacheRead;
-        const uncached = isCurrent ? r.uncachedInput + r.cacheWrite : r.tokens.uncachedInput + r.tokens.cacheWrite;
-        const out = isCurrent ? r.outputTokens : r.tokens.output;
+        let cacheR = 0;
+        let uncached = 0;
+        let out = 0;
+        if (metric === 'tokens') {
+          cacheR = isCurrent ? r.cacheRead : r.tokens.cacheRead;
+          uncached = isCurrent ? r.uncachedInput + r.cacheWrite : r.tokens.uncachedInput + r.tokens.cacheWrite;
+          out = isCurrent ? r.outputTokens : r.tokens.output;
+        } else {
+          cacheR = isCurrent ? (r.cost?.priced ? r.cost.cacheReadCost : 0) : (r.cost?.cacheRead || 0);
+          uncached = isCurrent ? (r.cost?.priced ? r.cost.inputCost : 0) : (r.cost?.input || 0);
+          out = isCurrent ? (r.cost?.priced ? r.cost.outputCost : 0) : (r.cost?.output || 0);
+        }
         let curTop = pad.top + ch;
         const drawBar = (val, fill) => {
           if (val <= 0) return;
@@ -605,7 +675,7 @@
         crosshair.setAttribute('x2', cx.toFixed(1));
         crosshair.setAttribute('opacity', '1');
 
-        if (p.value !== null && metric !== 'tokens') {
+        if (p.value !== null && !isStackedBar) {
           const cy = yPos(p.value);
           halo.setAttribute('cx', cx.toFixed(1));
           halo.setAttribute('cy', cy.toFixed(1));
@@ -619,6 +689,15 @@
         }
 
         const r = p.raw;
+        const costText = isCurrent
+          ? r.cost?.priced
+            ? fmtUsd(r.cost.totalCost)
+            : '— (未收录)'
+          : r.cost?.total !== null && r.cost?.total !== undefined
+            ? r.cost.unpricedCalls > 0
+              ? `${fmtUsd(r.cost.total)} (${r.cost.unpricedCalls}未定价)`
+              : fmtUsd(r.cost.total)
+            : '—';
         const kv = isCurrent
           ? [
               [
@@ -632,12 +711,14 @@
               ['首字延迟', fmtDuration(r.ttftSec)],
               ['缓存命中', `${fmtPct(r.cacheHitRate)} (${fmtTokens(r.cacheRead)})`],
               ['输入 / 输出', `${fmtTokens(r.totalInput)} / ${fmtTokens(r.outputTokens)}`],
+              ['估算费用', costText],
             ]
           : [
               ['流式速度', r.weightedStreamTps !== null ? `${fmtTps(r.weightedStreamTps)} tok/s` : '—'],
               ['中位 TTFT', fmtDuration(r.medianTtftSec)],
               ['缓存命中', fmtPct(r.cacheHitRate)],
               ['Token 总量', fmtTokens(r.tokens.total)],
+              ['估算费用', costText],
             ];
 
         tooltip.innerHTML = `
@@ -664,7 +745,148 @@
     };
   }
 
-  function renderComposition(tokens) {
+  function renderPricingSection(data) {
+    const section = $('pricing-section');
+    if (state.activeMetric !== 'cost') {
+      section.classList.add('hidden');
+      return;
+    }
+    section.classList.remove('hidden');
+
+    const pricingInfo = data.pricing || { updatedAt: '', catalog: [] };
+    const catalog = Array.isArray(pricingInfo.catalog) ? pricingInfo.catalog : [];
+
+    $('pricing-meta').textContent = pricingInfo.updatedAt
+      ? `USD / 1M · 基准 ${pricingInfo.updatedAt}`
+      : 'USD / 1M';
+    $('btn-pricing-toggle').textContent = state.pricingExpanded
+      ? '仅看当前模型'
+      : `全部价目表 (${catalog.length})`;
+
+    const scopedModels = (data.byModel || []).filter(
+      (m) => !state.model || state.model === 'all' || m.model === state.model
+    );
+
+    const activeMatched = new Map();
+    const unpricedNames = [];
+    for (const m of scopedModels) {
+      if (m.pricing && m.pricing.id) {
+        if (!activeMatched.has(m.pricing.id)) {
+          activeMatched.set(m.pricing.id, m.pricing);
+        }
+      } else if (m.model) {
+        unpricedNames.push(m.model);
+      }
+    }
+
+    const renderRateRow = (entry, { highlight = false } = {}) => `
+      <div class="pricing-row ${highlight ? 'is-active' : ''}">
+        <div class="pricing-name-wrap">
+          ${highlight ? '<span class="pricing-dot" aria-hidden="true"></span>' : ''}
+          <span class="pricing-name" title="${esc(entry.label)}">${esc(entry.label)}</span>
+        </div>
+        <div class="pricing-rates">
+          <span class="pricing-rate">入 <strong>${fmtRate(entry.input)}</strong></span>
+          <span class="pricing-rate">缓 <strong>${fmtRate(entry.cacheRead)}</strong></span>
+          <span class="pricing-rate">出 <strong>${fmtRate(entry.output)}</strong></span>
+        </div>
+      </div>
+    `;
+
+    const listEl = $('pricing-list');
+    if (!state.pricingExpanded) {
+      const parts = [];
+      for (const entry of activeMatched.values()) {
+        parts.push(renderRateRow(entry));
+      }
+      for (const name of unpricedNames) {
+        parts.push(`
+          <div class="pricing-row">
+            <div class="pricing-name-wrap">
+              <span class="pricing-name" title="${esc(name)}">${esc(name)}</span>
+            </div>
+            <span class="pricing-unpriced">未收录</span>
+          </div>
+        `);
+      }
+      listEl.innerHTML =
+        parts.join('') || '<div class="pricing-note">当前范围暂无模型单价记录</div>';
+      return;
+    }
+
+    const groups = new Map();
+    for (const entry of catalog) {
+      const key = entry.provider || 'Other';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(entry);
+    }
+
+    const html = [];
+    for (const [provider, entries] of groups.entries()) {
+      html.push(`<div class="pricing-group-label">${esc(provider)}</div>`);
+      for (const entry of entries) {
+        html.push(renderRateRow(entry, { highlight: activeMatched.has(entry.id) }));
+      }
+    }
+    if (unpricedNames.length) {
+      html.push(`<div class="pricing-note">当前范围未收录：${esc(unpricedNames.join('、'))}</div>`);
+    }
+    listEl.innerHTML = html.join('');
+  }
+
+  function renderComposition(summary) {
+    if (state.activeMetric === 'cost') {
+      const c = summary.cost || {};
+      const total = c.total || 0;
+      const segs = [
+        { name: '缓存读取', val: c.cacheRead || 0, cls: 'seg-cache' },
+        { name: '新增输入', val: c.input || 0, cls: 'seg-uncached' },
+        { name: '思考输出', val: c.thinking || 0, cls: 'seg-thinking' },
+        { name: '正文输出', val: c.response || 0, cls: 'seg-response' },
+      ];
+
+      $('comp-title').textContent = '费用构成';
+      if (c.total === null || c.total === undefined) {
+        $('comp-total').textContent = '暂未收录定价';
+      } else if (c.unpricedCalls > 0) {
+        $('comp-total').textContent = `${fmtUsd(total)}（已定价部分）`;
+      } else {
+        $('comp-total').textContent = `${fmtUsd(total)} USD`;
+      }
+
+      $('comp-bar').innerHTML =
+        total > 0
+          ? segs
+              .filter((s) => s.val > 0)
+              .map((s) => {
+                const w = (s.val / total) * 100;
+                return `<div class="comp-seg ${s.cls}" style="width:${w.toFixed(2)}%" title="${esc(s.name)} ${fmtUsd(s.val)} (${w.toFixed(1)}%)"></div>`;
+              })
+              .join('')
+          : '';
+
+      $('comp-grid').innerHTML = segs
+        .map((s) => {
+          const pct = total > 0 ? `${((s.val / total) * 100).toFixed(1)}%` : '0%';
+          const displayVal = c.total === null || c.total === undefined ? '—' : fmtUsd(s.val);
+          return `
+            <div class="comp-item" title="${esc(s.name)} ${displayVal}">
+              <div class="comp-item-head">
+                <span class="comp-swatch ${s.cls}"></span>
+                <span>${esc(s.name)}</span>
+              </div>
+              <div class="comp-item-val">
+                <span class="comp-num">${displayVal}</span>
+                <span class="comp-pct">${pct}</span>
+              </div>
+            </div>
+          `;
+        })
+        .join('');
+      return;
+    }
+
+    const tokens = summary.tokens;
     const total = tokens.total || 0;
     const segs = [
       { name: '缓存读取', val: tokens.cacheRead, cls: 'seg-cache' },
@@ -673,6 +895,7 @@
       { name: '正文输出', val: tokens.response, cls: 'seg-response' },
     ];
 
+    $('comp-title').textContent = 'Token 构成';
     $('comp-total').textContent = `${fmtExact(total)} tokens`;
     $('comp-bar').innerHTML =
       total > 0
@@ -712,9 +935,24 @@
     }
     section.classList.remove('hidden');
 
-    $('models-list').innerHTML = byModel
+    const rows = [...byModel];
+    if (state.activeMetric === 'cost') {
+      rows.sort((a, b) => {
+        const ca = a.cost?.total;
+        const cb = b.cost?.total;
+        if (ca === null || ca === undefined) {
+          if (cb !== null && cb !== undefined) return 1;
+          return b.tokens.total - a.tokens.total;
+        }
+        if (cb === null || cb === undefined) return -1;
+        return cb - ca || b.tokens.total - a.tokens.total;
+      });
+    }
+
+    $('models-list').innerHTML = rows
       .map((m) => {
         const selected = state.model === m.model;
+        const hasCost = m.cost?.total !== null && m.cost?.total !== undefined;
         return `
           <div class="row clickable ${selected ? 'selected' : ''}" data-model="${esc(m.model)}">
             <div class="row-top">
@@ -735,6 +973,7 @@
                 <span class="tok-chip">总 <strong>${fmtTokens(m.tokens.total)}</strong></span>
                 <span class="tok-chip">入 <strong>${fmtTokens(m.tokens.input)}</strong></span>
                 <span class="tok-chip">出 <strong>${fmtTokens(m.tokens.output)}</strong></span>
+                <span class="tok-chip">费 <strong class="m-cost ${hasCost ? '' : 'unpriced'}">${fmtUsd(m.cost?.total)}</strong></span>
               </div>
             </div>
           </div>
@@ -767,6 +1006,7 @@
             : t.isShortBurst
               ? `<span class="m-burst" title="流式耗时仅 ${fmtDuration(t.streamSec)}（单包突发，原始 ${fmtTps(t.rawStreamTps)} tok/s）">突发</span>`
               : `<span class="m-speed">—</span>`;
+        const hasCost = Boolean(t.cost?.priced);
 
         return `
           <div class="row">
@@ -789,6 +1029,7 @@
               <div class="row-meta-right">
                 <span class="tok-chip" title="缓存读取 / 新增输入">入 <strong>${fmtTokens(t.cacheRead)}</strong> / ${fmtTokens(t.uncachedInput)}</span>
                 <span class="tok-chip" title="思考输出 / 正文输出">出 <strong>${fmtTokens(t.thinkingTokens)}</strong> / ${fmtTokens(t.responseTokens)}</span>
+                <span class="tok-chip">费 <strong class="m-cost ${hasCost ? '' : 'unpriced'}">${fmtUsd(t.cost?.totalCost)}</strong></span>
               </div>
             </div>
           </div>
@@ -802,11 +1043,23 @@
     $('convs-section').classList.remove('hidden');
 
     $('convs-count').textContent = `${convs.length} / ${totalDbCount}`;
-    $('btn-sort-convs').textContent = state.convsSortBy === 'recent' ? '按最近' : '按用量';
+    const sortLabels = { recent: '按最近', tokens: '按用量', cost: '按费用' };
+    $('btn-sort-convs').textContent = sortLabels[state.convsSortBy] || '按最近';
 
     const list = [...convs];
     if (state.convsSortBy === 'tokens') {
       list.sort((a, b) => b.tokens.total - a.tokens.total);
+    } else if (state.convsSortBy === 'cost') {
+      list.sort((a, b) => {
+        const ca = a.cost?.total;
+        const cb = b.cost?.total;
+        if (ca === null || ca === undefined) {
+          if (cb !== null && cb !== undefined) return 1;
+          return b.tokens.total - a.tokens.total;
+        }
+        if (cb === null || cb === undefined) return -1;
+        return cb - ca || b.tokens.total - a.tokens.total;
+      });
     } else {
       list.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
     }
@@ -823,6 +1076,7 @@
         const badgeHtml = c.isSubagent
           ? `<span class="sub-badge" title="${esc(c.agentName ? `子代理: ${c.agentName}` : '子会话')}">${esc(c.agentName || '子会话')}</span>`
           : '';
+        const hasCost = c.cost?.total !== null && c.cost?.total !== undefined;
         return `
         <div class="row clickable" data-conv="${esc(c.conversationId)}">
           <div class="row-top">
@@ -853,6 +1107,7 @@
             <div class="row-meta-right">
               <span class="tok-chip">${c.callCount} 次</span>
               <span class="tok-chip">总 <strong>${fmtTokens(c.tokens.total)}</strong></span>
+              <span class="tok-chip">费 <strong class="m-cost ${hasCost ? '' : 'unpriced'}">${fmtUsd(c.cost?.total)}</strong></span>
             </div>
           </div>
         </div>
@@ -914,7 +1169,8 @@
 
     renderHeroAndDock(data);
     renderChart(data);
-    renderComposition(summary.tokens);
+    renderPricingSection(data);
+    renderComposition(summary);
     renderModels(data.byModel, data.scope === 'global');
 
     if (data.scope === 'current') {
@@ -971,8 +1227,16 @@
       if (state.data?.summary?.callCount > 0) {
         renderHeroAndDock(state.data);
         renderChart(state.data);
+        renderPricingSection(state.data);
+        renderComposition(state.data.summary);
+        renderModels(state.data.byModel, state.data.scope === 'global');
       }
     });
+  });
+
+  $('btn-pricing-toggle').addEventListener('click', () => {
+    state.pricingExpanded = !state.pricingExpanded;
+    if (state.data) renderPricingSection(state.data);
   });
 
   $('btn-sort-turns').addEventListener('click', () => {
@@ -981,7 +1245,9 @@
   });
 
   $('btn-sort-convs').addEventListener('click', () => {
-    state.convsSortBy = state.convsSortBy === 'recent' ? 'tokens' : 'recent';
+    const order = ['recent', 'tokens', 'cost'];
+    const nextIdx = (order.indexOf(state.convsSortBy) + 1) % order.length;
+    state.convsSortBy = order[nextIdx];
     if (state.data) renderConversations(state.data.conversations || [], state.data.totalDbCount || 0);
   });
 

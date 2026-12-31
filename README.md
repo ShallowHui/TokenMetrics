@@ -3,7 +3,7 @@
   <h1>Token Metrics</h1>
   <p>
     <strong>轻量、零依赖、100% 本地只读的 Google Antigravity 原生侧边栏遥测插件</strong><br />
-    实时查看 <strong>Token 输出速度 (tok/s)</strong>、<strong>首字延迟 (TTFT)</strong>、<strong>缓存命中率</strong> 与 <strong>Token 使用量统计</strong>
+    实时查看 <strong>Token 输出速度 (tok/s)</strong>、<strong>首字延迟 (TTFT)</strong>、<strong>缓存命中率</strong>、<strong>Token 使用量</strong> 与 <strong>官方 API 估算费用</strong>
   </p>
 </div>
 
@@ -13,23 +13,25 @@
 
 **Token Metrics** 是专为 **Google Antigravity** 桌面端打造的原生 Sidecar 侧边栏（Auxiliary Pane）监控插件。它直接以**严格只读**方式解析 Antigravity 落盘在本地的对话遥测数据库，无需代理、无需额外安装 npm 依赖、不消耗任何模型 Token，也不向外部发送任何网络请求。
 
-> **English Summary**: *Token Metrics* is a zero-dependency, 100% local read-only native sidecar plugin for Google Antigravity. It mounts in the right-hand Side Pane to monitor streaming token output speed (`tok/s`), Time-to-First-Token (`TTFT`), prompt cache hit rate (`%`), and token usage breakdowns across current and historical conversations.
+> **English Summary**: *Token Metrics* is a zero-dependency, 100% local read-only native sidecar plugin for Google Antigravity. It mounts in the right-hand Side Pane to monitor streaming token output speed (`tok/s`), Time-to-First-Token (`TTFT`), prompt cache hit rate (`%`), token usage breakdowns, and official API cost estimation across current and historical conversations.
 
 ---
 
 ## 核心特性
 
-- **聚焦四项核心指标，无冗余干扰**：
+- **聚焦五项核心指标，无冗余干扰**：
   1. **Token 输出速度 (`tok/s`)**：流式加权平均速度、中位数（P50）、峰值及端到端速度（含 TTFT），自动过滤 `< 0.25s` 的单包短突发调用，避免速率失真。
   2. **首字延迟 (`TTFT`)**：平均值、中位数（P50）、高分位（P95）及最快响应时间。
   3. **缓存命中率 (`Cache Hit Rate`)**：累计缓存读取占比与排除首轮冷启动后的暖缓存命中率，实时掌握 Prompt Prefix Cache 效率。
   4. **Token 使用量统计**：四段式构成拆解（缓存读取 / 新增输入 / 思考输出 / 正文输出），支持按模型对比与历史对话明细下钻。
+  5. **官方 API 估算费用 (`USD`)**：纯本地内置 Antigravity 当前支持的 6 款模型（Gemini 4 Carbon / Neon / Hydrogen / Helium 与 Claude Opus / Sonnet 5.5）官方 Standard Pay-As-You-Go API 单价表，实时核算总费用、输入/输出费、缓存已省金额与四段费用构成，未收录模型明确标注缺口。
 - **一体化 Telemetry Stage 界面**：
-  - 顶部大号主读数 + 3 项分组副指标 + 平滑三次贝塞尔 SVG 交互趋势图（带悬停十字准星与详细浮层）+ 底部 4 项联动切换底座。
+  - 顶部大号主读数 + 3 项分组副指标 + 平滑三次贝塞尔 SVG 曲线 / 构成堆叠柱状图（带悬停十字准星与详细浮层）+ 底部 5 项联动切换底座（窄侧边栏自适应 2+2+1 排版，宽屏单行 5 列）。
+  - 切换至「估算费用」时，主舞台正下方自动展示当前模型「官方参考定价」（支持一键展开全量价目表），下方「Token 构成」同步切换为「费用构成」。
   - 自动继承 Antigravity 宿主明暗主题与字体变量，窄侧边栏自适应排版，无横向滚动条。
 - **双维度分析与钻取**：
-  - **当前对话**：自动绑定当前打开的会话，查看逐轮调用记录（速度、TTFT、缓存命中、输入/输出拆解、流式时长）。
-  - **全局统计**：支持 `今日 / 7天 / 30天 / 全部` 时间范围与按模型筛选，支持点击历史对话下钻查看逐轮指标，或直接跳转回对应对话。
+  - **当前对话**：自动绑定当前打开的会话，查看逐轮调用记录（速度、TTFT、缓存命中、输入/输出拆解、流式时长、单轮费用）。
+  - **全局统计**：支持 `今日 / 7天 / 30天 / 全部` 时间范围与按模型筛选，支持按最近 / 按用量 / 按费用排序、点击历史对话下钻查看逐轮指标，或直接跳转回对应对话。
 - **极致轻量与低开销**：
   - **零外部 npm 依赖**：仅使用 Node.js 22 内置 `node:sqlite` 与 Antigravity 自带 `sidecar_sdk`。
   - **按需解析 + 内存缓存**：未打开面板时后端完全静默；打开后采用 `.db` / `.db-wal` 文件指纹缓存与 ETag 增量轮询，无新数据时不重读 SQLite。
@@ -64,7 +66,7 @@
 2. **打开侧边栏面板**：在任意对话右上角辅助面板（Side Pane）点击 **`+`** 按钮，选择 **Token Metrics**。
 3. **日常操作**：
    - 顶栏切换 **当前对话** / **全局**（全局下可按 `今日 / 7天 / 30天 / 全部` 及模型筛选）。
-   - 点击主舞台底部的 **输出速度 / 首字延迟 / 缓存命中 / Token 总量**，主读数、主题色温与交互趋势图实时联动切换。
+   - 点击主舞台底部的 **输出速度 / 首字延迟 / 缓存命中 / Token 总量 / 估算费用**，主读数、主题色温、交互趋势图与构成拆解实时联动切换。
    - 在 **全局** 视图中点击任意模型行可一键筛选；点击任意历史对话行可下钻查看逐轮详情，点击右侧跳转图标可直接切换到该对话。
 
 ---
@@ -79,6 +81,7 @@
 | **首字延迟 (`TTFT`)** | 优先读取 `gen_metadata` 中纳秒级 `TTFT` 时长；缺失时自动回退为对应步骤的 `viewable_at - created_at`。 |
 | **缓存命中率** | `cacheRead / (uncachedInput + cacheRead + cacheWrite)`；同时统计排除首轮冷启动后的**暖缓存命中率**。 |
 | **Token 构成** | 输入拆分为**缓存读取**与**新增输入**（含缓存写入）；输出拆分为**思考输出**与**正文输出**。逐轮行中 `入 A / B` 表示 `缓存读取 / 新增输入`，`出 C / D` 表示 `思考输出 / 正文输出`。 |
+| **估算费用 (`USD`)** | 基于内置官方 Standard Pay-As-You-Go API 基础上下文美元单价逐轮估算（基准日期 `2026-12-31`，来源：Google Gemini Developer API / Vertex AI / Antigravity PAYG 与 Anthropic 官方定价文档）：`新增输入 (uncachedInput + cacheWrite) × 输入单价 + 缓存读取 × 缓存读单价 + 总输出 (含思考) × 输出单价`；**缓存已省** = `缓存读取 × (输入单价 - 缓存读单价)`。不叠加缓存写入 TTL 倍率、不做长上下文阶梯切换、不含 Batch 折扣。未收录模型单行显示 `—` 并在汇总标注未定价次数。 |
 
 ---
 
@@ -139,7 +142,8 @@ TokenMetrics/
 │       ├── sidecar.json               # Sidecar 清单（AUX_PANE 入口声明）
 │       ├── package.json               # ESM 模块声明
 │       ├── main.mjs                   # 本地回环只读 HTTP 服务
-│       ├── parser.mjs                 # 只读 SQLite + Protobuf 解码与统计聚合
+│       ├── pricing.mjs                # 纯本地静态官方 API 定价表与匹配引擎
+│       ├── parser.mjs                 # 只读 SQLite + Protobuf 解码、统计聚合与费用计算
 │       ├── index.html                 # 侧边栏页面骨架
 │       ├── styles.css                 # 宿主主题自适应设计系统
 │       └── app.js                     # 增量轮询、状态管理与 SVG 交互曲线
@@ -167,7 +171,7 @@ npm test
 # 3. 一次性执行校验 + 测试
 npm run check
 
-# 4. 打包可分发的离线插件压缩包（输出 dist/token-metrics-v1.3.0.zip 与 .sha256）
+# 4. 打包可分发的离线插件压缩包（输出 dist/token-metrics-v1.4.0.zip 与 .sha256）
 npm run pack
 
 # 5. 如已安装 Antigravity CLI，也可运行官方严格校验

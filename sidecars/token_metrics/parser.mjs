@@ -14,6 +14,12 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  PRICING_UPDATED_AT,
+  calculateTurnCost,
+  getPricingCatalog,
+  matchModelPricing,
+} from './pricing.mjs';
 
 const MIN_STREAM_SEC_FOR_TPS = 0.25;
 const MAX_VALID_TTFT_SEC = 600;
@@ -451,6 +457,7 @@ export function parseConversationDb(appDataDir, convId) {
         genIdx: Number(row.idx),
         firstStepIdx,
         model,
+        modelSlug,
         uncachedInput,
         cacheRead,
         cacheWrite,
@@ -526,12 +533,16 @@ export function parseConversationDb(appDataDir, convId) {
           ? t.outputTokens / totalDurationSec
           : null;
 
+      const pricing = matchModelPricing(t.model, t.modelSlug);
+      const cost = calculateTurnCost(t, pricing);
+
       return {
         turnNo: index + 1,
         genIdx: t.genIdx,
         conversationId: convId,
         timestampMs: st?.createdAtMs || fp.lastModifiedMs,
         model: t.model,
+        modelSlug: t.modelSlug,
         uncachedInput: t.uncachedInput,
         cacheRead: t.cacheRead,
         cacheWrite: t.cacheWrite,
@@ -548,6 +559,7 @@ export function parseConversationDb(appDataDir, convId) {
         rawStreamTps,
         e2eTps,
         isShortBurst,
+        cost,
       };
     });
 
@@ -649,6 +661,18 @@ export function aggregateTurns(turns) {
   const ttftSamples = [];
   let ttftSum = 0;
 
+  let inputCost = 0;
+  let cacheReadCost = 0;
+  let totalInputCost = 0;
+  let thinkingCost = 0;
+  let responseCost = 0;
+  let outputCost = 0;
+  let totalCost = 0;
+  let cacheSavings = 0;
+  let pricedCalls = 0;
+  let unpricedCalls = 0;
+  const unpricedModelSet = new Set();
+
   for (const t of turns) {
     uncachedInput += t.uncachedInput;
     cacheRead += t.cacheRead;
@@ -683,6 +707,25 @@ export function aggregateTurns(turns) {
     if (t.ttftSec !== null) {
       ttftSamples.push(t.ttftSec);
       ttftSum += t.ttftSec;
+    }
+
+    const tc =
+      t.cost && typeof t.cost.priced === 'boolean'
+        ? t.cost
+        : calculateTurnCost(t, matchModelPricing(t.model, t.modelSlug || ''));
+    if (tc.priced) {
+      pricedCalls++;
+      inputCost += tc.inputCost;
+      cacheReadCost += tc.cacheReadCost;
+      totalInputCost += tc.totalInputCost;
+      thinkingCost += tc.thinkingCost;
+      responseCost += tc.responseCost;
+      outputCost += tc.outputCost;
+      totalCost += tc.totalCost;
+      cacheSavings += tc.cacheSavings;
+    } else {
+      unpricedCalls++;
+      if (t.model) unpricedModelSet.add(t.model);
     }
   }
 
@@ -729,6 +772,19 @@ export function aggregateTurns(turns) {
       maxSec: ttftSamples.length ? ttftSamples[ttftSamples.length - 1] : null,
       sampleCount: ttftSamples.length,
     },
+    cost: {
+      total: pricedCalls > 0 ? totalCost : null,
+      input: pricedCalls > 0 ? inputCost : null,
+      cacheRead: pricedCalls > 0 ? cacheReadCost : null,
+      totalInput: pricedCalls > 0 ? totalInputCost : null,
+      output: pricedCalls > 0 ? outputCost : null,
+      thinking: pricedCalls > 0 ? thinkingCost : null,
+      response: pricedCalls > 0 ? responseCost : null,
+      cacheSavings: pricedCalls > 0 ? cacheSavings : null,
+      pricedCalls,
+      unpricedCalls,
+      unpricedModels: [...unpricedModelSet].sort(),
+    },
   };
 }
 
@@ -745,6 +801,11 @@ function groupByModel(turns) {
   const rows = [];
   for (const [model, list] of buckets.entries()) {
     const agg = aggregateTurns(list);
+    let pricing = null;
+    for (const t of list) {
+      pricing = matchModelPricing(t.model, t.modelSlug || '');
+      if (pricing) break;
+    }
     rows.push({
       model,
       callCount: agg.callCount,
@@ -755,6 +816,8 @@ function groupByModel(turns) {
       medianTtftSec: agg.ttft.medianSec,
       cacheHitRate: agg.cache.hitRate,
       tokens: agg.tokens,
+      cost: agg.cost,
+      pricing,
     });
   }
   rows.sort((a, b) => b.tokens.total - a.tokens.total);
@@ -784,6 +847,7 @@ function groupByDay(turns) {
       avgTtftSec: agg.ttft.avgSec,
       cacheHitRate: agg.cache.hitRate,
       tokens: agg.tokens,
+      cost: agg.cost,
     });
   }
   rows.sort((a, b) => a.date.localeCompare(b.date));
@@ -808,6 +872,7 @@ export function buildConversationMetrics(appDataDir, convId, { model = 'all' } =
     model || 'all',
     parsed?.key || 'none',
     display.title,
+    PRICING_UPDATED_AT,
   ]);
   const etag = createHash('sha256').update(etagInput).digest('hex').slice(0, 20);
 
@@ -823,6 +888,10 @@ export function buildConversationMetrics(appDataDir, convId, { model = 'all' } =
     summary,
     byModel,
     turns: filteredTurns,
+    pricing: {
+      updatedAt: PRICING_UPDATED_AT,
+      catalog: getPricingCatalog(),
+    },
     etag,
     updatedAt: Date.now(),
   };
@@ -873,6 +942,7 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
       medianTtftSec: agg.ttft.medianSec,
       cacheHitRate: agg.cache.hitRate,
       tokens: agg.tokens,
+      cost: agg.cost,
     });
   }
 
@@ -885,7 +955,14 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
 
   convRecords.sort((a, b) => b.lastModifiedMs - a.lastModifiedMs);
 
-  const etagInput = JSON.stringify(['global', range, model, summariesKey, fpParts.sort()]);
+  const etagInput = JSON.stringify([
+    'global',
+    range,
+    model,
+    summariesKey,
+    PRICING_UPDATED_AT,
+    fpParts.sort(),
+  ]);
   const etag = createHash('sha256').update(etagInput).digest('hex').slice(0, 20);
 
   return {
@@ -899,6 +976,10 @@ export function buildGlobalMetrics(appDataDir, { range = '7d', model = 'all' } =
     byModel,
     daily,
     conversations: convRecords,
+    pricing: {
+      updatedAt: PRICING_UPDATED_AT,
+      catalog: getPricingCatalog(),
+    },
     etag,
     updatedAt: Date.now(),
   };

@@ -32,6 +32,7 @@
   --sig-ttft: #d97706;
   --sig-cache: #0d9488;
   --sig-tokens: #4f46e5;
+  --sig-cost: #16a34a;
   --sig-thinking: #7c3aed;
   --sig-response: #e17026;
   --sig-error: var(--error, #dc2626);
@@ -65,6 +66,7 @@
   --sig-ttft: #f4b255;
   --sig-cache: #2dd4a8;
   --sig-tokens: #8b8dff;
+  --sig-cost: #4ade80;
   --sig-thinking: #a78bfa;
   --sig-response: #f28b50;
 }
@@ -521,14 +523,11 @@ button { cursor: pointer; }
   color: var(--ink);
 }
 
-/* Integrated 4-Metric Dock */
+/* Integrated 5-Metric Dock (2+2+1 on narrow side panes, 5-col row on wide) */
 .metric-dock {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border-top: 1px solid var(--hairline);
-}
-@media (min-width: 520px) {
-  .metric-dock { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .dock-cell {
@@ -545,12 +544,50 @@ button { cursor: pointer; }
   transition: background 0.16s var(--ease-out);
 }
 .dock-cell:nth-child(2n) { border-right: none; }
-.dock-cell:nth-last-child(-n+2) { border-bottom: none; }
 
-@media (min-width: 520px) {
+.dock-cell-cost {
+  grid-column: 1 / -1;
+  border-right: none;
+  border-bottom: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px 12px;
+}
+
+.dock-cost-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.dock-cell-cost .dock-sub {
+  text-align: right;
+  flex-shrink: 0;
+  max-width: 55%;
+}
+
+@media (min-width: 600px) {
+  .metric-dock { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .dock-cell { border-bottom: none; border-right: 1px solid var(--hairline); }
   .dock-cell:nth-child(2n) { border-right: 1px solid var(--hairline); }
   .dock-cell:last-child { border-right: none; }
+  .dock-cell-cost {
+    grid-column: auto;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 3px;
+    padding: 12px 14px 13px;
+  }
+  .dock-cost-head { display: contents; }
+  .dock-cell-cost .dock-sub {
+    text-align: left;
+    flex-shrink: 1;
+    max-width: none;
+  }
 }
 
 .dock-cell:hover { background: var(--surface-hover); }
@@ -572,6 +609,7 @@ button { cursor: pointer; }
 .dock-cell.active[data-metric="ttft"]::after { background: var(--sig-ttft); }
 .dock-cell.active[data-metric="cache"]::after { background: var(--sig-cache); }
 .dock-cell.active[data-metric="tokens"]::after { background: var(--sig-tokens); }
+.dock-cell.active[data-metric="cost"]::after { background: var(--sig-cost); }
 
 .dock-label {
   font-size: 11px;
@@ -613,12 +651,105 @@ button { cursor: pointer; }
   gap: 8px;
 }
 
+.section-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .section-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   color: var(--ink);
   letter-spacing: -0.01em;
+}
+
+/* Official Reference Pricing Table (shown directly below Stage in Cost view) */
+.pricing-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--hairline);
+}
+
+.pricing-group-label {
+  padding: 7px 6px 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.pricing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+
+.pricing-row.is-active {
+  background: color-mix(in srgb, var(--sig-cost) 6%, transparent);
+}
+
+.pricing-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pricing-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sig-cost);
+  flex: none;
+}
+
+.pricing-name {
+  color: var(--ink);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pricing-rates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.pricing-rate strong {
+  color: var(--ink-2);
+  font-weight: 550;
+}
+
+.pricing-unpriced {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 99px;
+  color: var(--ink-muted);
+  background: var(--surface-active);
+}
+
+.pricing-note {
+  padding: 7px 6px 2px;
+  font-size: 11px;
+  color: var(--ink-muted);
 }
 
 .section-controls {
@@ -861,7 +992,9 @@ button { cursor: pointer; }
 .row-meta-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   margin-left: auto;
@@ -873,6 +1006,14 @@ button { cursor: pointer; }
 .tok-chip strong {
   color: var(--ink-2);
   font-weight: 500;
+}
+.tok-chip strong.m-cost {
+  color: var(--sig-cost);
+  font-weight: 550;
+}
+.tok-chip strong.m-cost.unpriced {
+  color: var(--ink-faint);
+  font-weight: 450;
 }
 
 .open-btn {

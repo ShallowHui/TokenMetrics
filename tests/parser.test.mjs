@@ -12,6 +12,12 @@ import {
   parseConversationDb,
   resolveConversationDisplay,
 } from '../sidecars/token_metrics/parser.mjs';
+import {
+  PRICING_UPDATED_AT,
+  calculateTurnCost,
+  getPricingCatalog,
+  matchModelPricing,
+} from '../sidecars/token_metrics/pricing.mjs';
 
 // ---------------------------------------------------------------------------
 // Minimal Protobuf wire encoder helpers for synthetic test fixtures
@@ -59,6 +65,7 @@ function encodeGenMetadata({
   ttftSec = null,
   streamSec = null,
   modelDisplay = 'Gemini Neon (XHigh)',
+  modelSlug = '',
   stepIndices = [0],
 }) {
   const usageParts = [];
@@ -73,6 +80,9 @@ function encodeGenMetadata({
     fieldBytes(4, Buffer.concat(usageParts)),
     fieldBytes(21, Buffer.from(modelDisplay, 'utf8')),
   ];
+  if (modelSlug) {
+    chatMetaParts.push(fieldBytes(19, Buffer.from(modelSlug, 'utf8')));
+  }
   if (ttftSec !== null) {
     const s = Math.floor(ttftSec);
     const ns = Math.round((ttftSec - s) * 1e9);
@@ -482,5 +492,213 @@ describe('Token Metrics parser', () => {
     const g = buildGlobalMetrics(appDir, { range: 'all' });
     assert.equal(g.conversationCount, total);
     assert.equal(g.conversations.length, total);
+  });
+
+  it('matches all 6 Antigravity models cleanly and rejects unpriced or orchestrator labels', () => {
+    const catalog = getPricingCatalog();
+    assert.equal(catalog.length, 6);
+
+    assert.equal(matchModelPricing('Gemini Carbon (High)')?.id, 'gemini-4-carbon');
+    assert.equal(matchModelPricing('Gemini 4 Carbon')?.id, 'gemini-4-carbon');
+    assert.equal(matchModelPricing('Gemini Argon (XHigh)')?.id, 'gemini-4-carbon');
+    assert.equal(matchModelPricing('Gemini Neon (XHigh)')?.id, 'gemini-4-neon');
+    assert.equal(matchModelPricing('', 'models/gemini-4-neon-preview')?.id, 'gemini-4-neon');
+    assert.equal(matchModelPricing('Gemini Hydrogen (Medium)')?.id, 'gemini-4-hydrogen');
+    assert.equal(matchModelPricing('Gemini Helium (Minimal)')?.id, 'gemini-4-helium');
+    assert.equal(matchModelPricing('', 'gemini-helium')?.id, 'gemini-4-helium');
+    assert.equal(matchModelPricing('Claude Opus 5.5 (Thinking)')?.id, 'claude-opus-5.5');
+    assert.equal(
+      matchModelPricing('', 'publishers/anthropic/models/claude-opus-5-5@20261015')?.id,
+      'claude-opus-5.5',
+    );
+    assert.equal(matchModelPricing('Claude Sonnet 5.5 (Thinking)')?.id, 'claude-sonnet-5.5');
+    assert.equal(matchModelPricing('', 'claude-5-5-sonnet-thinking')?.id, 'claude-sonnet-5.5');
+
+    // Canonical modelSlug takes priority over an arbitrary display alias
+    assert.equal(matchModelPricing('Custom Display Name', 'gemini-4-neon')?.id, 'gemini-4-neon');
+
+    // Explicitly unpriced / excluded models must return null
+    assert.equal(matchModelPricing('Orchestrator'), null);
+    assert.equal(matchModelPricing('Orchestrator (Neon)'), null);
+    assert.equal(matchModelPricing('Claude Opus 4.6 (Thinking)'), null);
+    assert.equal(matchModelPricing('Gemini 3.1 Pro (High)'), null);
+    assert.equal(matchModelPricing('Model #999'), null);
+    assert.equal(matchModelPricing('Unknown'), null);
+    assert.equal(matchModelPricing(''), null);
+  });
+
+  it('computes single-turn cost, cache savings, and preserves 4-segment sum invariant', () => {
+    const neon = matchModelPricing('Gemini Neon (XHigh)');
+    assert.ok(neon);
+
+    const cost = calculateTurnCost(
+      {
+        uncachedInput: 100_000,
+        cacheWrite: 50_000,
+        cacheRead: 800_000,
+        outputTokens: 20_000,
+        thinkingTokens: 12_000,
+        responseTokens: 8_000,
+      },
+      neon,
+    );
+
+    assert.equal(cost.priced, true);
+    assert.ok(Math.abs(cost.inputCost - 0.45) < 1e-12); // (100k + 50k) * $3 / 1M
+    assert.ok(Math.abs(cost.cacheReadCost - 0.12) < 1e-12); // 800k * $0.15 / 1M
+    assert.ok(Math.abs(cost.totalInputCost - 0.57) < 1e-12);
+    assert.ok(Math.abs(cost.thinkingCost - 0.18) < 1e-12); // 12k * $15 / 1M
+    assert.ok(Math.abs(cost.responseCost - 0.12) < 1e-12); // 8k * $15 / 1M
+    assert.ok(Math.abs(cost.outputCost - 0.30) < 1e-12);
+    assert.ok(Math.abs(cost.totalCost - 0.87) < 1e-12);
+    assert.ok(Math.abs(cost.cacheSavings - 2.28) < 1e-12); // 800k * ($3 - $0.15) / 1M
+    assert.ok(
+      Math.abs(cost.inputCost + cost.cacheReadCost + cost.thinkingCost + cost.responseCost - cost.totalCost) <
+        1e-12,
+    );
+
+    // Clamping safety when thinkingTokens > outputTokens
+    const clamped = calculateTurnCost(
+      {
+        uncachedInput: 0,
+        cacheWrite: 0,
+        cacheRead: 0,
+        outputTokens: 1000,
+        thinkingTokens: 1500,
+        responseTokens: 0,
+      },
+      neon,
+    );
+    assert.ok(Math.abs(clamped.thinkingCost + clamped.responseCost - clamped.outputCost) < 1e-12);
+
+    // Unpriced turn returns null amounts
+    const unpriced = calculateTurnCost({ uncachedInput: 1000, outputTokens: 500 }, null);
+    assert.equal(unpriced.priced, false);
+    assert.equal(unpriced.totalCost, null);
+    assert.equal(unpriced.cacheSavings, null);
+  });
+
+  it('aggregates mixed priced/unpriced turns across current and global metrics with pricing metadata', () => {
+    const appDir = createFixtureDir();
+    tempDirs.push(appDir);
+
+    const convMixed = 'conv-cost-mixed-1111';
+    const convUnpriced = 'conv-cost-unpriced-2';
+    const now = Date.now();
+
+    const dbMixed = new DatabaseSync(join(appDir, 'conversations', `${convMixed}.db`));
+    dbMixed.exec(`
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+    `);
+    dbMixed.prepare('INSERT INTO steps VALUES (?, ?)').run(1, encodeStepMeta({ createdAtMs: now - 30_000 }));
+    dbMixed.prepare('INSERT INTO steps VALUES (?, ?)').run(2, encodeStepMeta({ createdAtMs: now - 20_000 }));
+    dbMixed.prepare('INSERT INTO steps VALUES (?, ?)').run(3, encodeStepMeta({ createdAtMs: now - 10_000 }));
+
+    // Turn 1: Gemini Neon — 100k uncached + 200k cacheRead + 10k output (6k thinking / 4k response)
+    // Cost: 0.1*3 + 0.2*0.15 + 0.01*15 = 0.30 + 0.03 + 0.15 = $0.48; Savings: 0.2*(3 - 0.15) = $0.57
+    dbMixed.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+      0,
+      encodeGenMetadata({
+        uncachedInput: 100_000,
+        cacheRead: 200_000,
+        outputTokens: 10_000,
+        thinkingTokens: 6_000,
+        responseTokens: 4_000,
+        ttftSec: 1.0,
+        streamSec: 2.0,
+        modelDisplay: 'Gemini Neon (XHigh)',
+        stepIndices: [1],
+      }),
+    );
+
+    // Turn 2: Claude Sonnet 5.5 via slug — 50k uncached + 50k cacheWrite + 100k cacheRead + 20k output
+    // Cost: 0.1*2 + 0.1*0.1 + 0.02*10 = 0.20 + 0.01 + 0.20 = $0.41; Savings: 0.1*(2 - 0.1) = $0.19
+    dbMixed.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+      1,
+      encodeGenMetadata({
+        uncachedInput: 50_000,
+        cacheWrite: 50_000,
+        cacheRead: 100_000,
+        outputTokens: 20_000,
+        thinkingTokens: 0,
+        responseTokens: 20_000,
+        ttftSec: 1.2,
+        streamSec: 2.0,
+        modelDisplay: 'Partner Sonnet Alias',
+        modelSlug: 'claude-sonnet-5-5',
+        stepIndices: [2],
+      }),
+    );
+
+    // Turn 3: Unpriced legacy model
+    dbMixed.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+      2,
+      encodeGenMetadata({
+        uncachedInput: 10_000,
+        cacheRead: 0,
+        outputTokens: 1_000,
+        ttftSec: 1.0,
+        streamSec: 1.0,
+        modelDisplay: 'Claude Opus 4.6 (Thinking)',
+        stepIndices: [3],
+      }),
+    );
+    dbMixed.close();
+
+    const dbUnpriced = new DatabaseSync(join(appDir, 'conversations', `${convUnpriced}.db`));
+    dbUnpriced.exec(`
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, metadata BLOB);
+    `);
+    dbUnpriced.prepare('INSERT INTO steps VALUES (?, ?)').run(1, encodeStepMeta({ createdAtMs: now - 5_000 }));
+    dbUnpriced.prepare('INSERT INTO gen_metadata VALUES (?, ?)').run(
+      0,
+      encodeGenMetadata({
+        uncachedInput: 5_000,
+        outputTokens: 500,
+        ttftSec: 1.0,
+        streamSec: 1.0,
+        modelDisplay: 'Legacy Unknown Model',
+        stepIndices: [1],
+      }),
+    );
+    dbUnpriced.close();
+
+    const cur = buildConversationMetrics(appDir, convMixed);
+    assert.equal(cur.pricing.updatedAt, PRICING_UPDATED_AT);
+    assert.equal(cur.pricing.catalog.length, 6);
+    assert.equal(cur.summary.cost.pricedCalls, 2);
+    assert.equal(cur.summary.cost.unpricedCalls, 1);
+    assert.deepEqual(cur.summary.cost.unpricedModels, ['Claude Opus 4.6 (Thinking)']);
+    assert.ok(Math.abs(cur.summary.cost.total - 0.89) < 1e-12);
+    assert.ok(Math.abs(cur.summary.cost.cacheSavings - 0.76) < 1e-12);
+    assert.equal(cur.turns[0].cost.priced, true);
+    assert.equal(cur.turns[1].cost.pricingId, 'claude-sonnet-5.5');
+    assert.equal(cur.turns[2].cost.priced, false);
+    assert.equal(cur.turns[2].cost.totalCost, null);
+
+    const byModelMap = new Map(cur.byModel.map((m) => [m.model, m]));
+    assert.equal(byModelMap.get('Gemini Neon (XHigh)').pricing.id, 'gemini-4-neon');
+    assert.equal(byModelMap.get('Partner Sonnet Alias').pricing.id, 'claude-sonnet-5.5');
+    assert.equal(byModelMap.get('Claude Opus 4.6 (Thinking)').pricing, null);
+    assert.equal(byModelMap.get('Claude Opus 4.6 (Thinking)').cost.total, null);
+
+    const curUnpriced = buildConversationMetrics(appDir, convUnpriced);
+    assert.equal(curUnpriced.summary.cost.total, null);
+    assert.equal(curUnpriced.summary.cost.pricedCalls, 0);
+    assert.equal(curUnpriced.summary.cost.unpricedCalls, 1);
+
+    const globalMetrics = buildGlobalMetrics(appDir, { range: '7d' });
+    assert.equal(globalMetrics.pricing.updatedAt, PRICING_UPDATED_AT);
+    assert.equal(globalMetrics.summary.cost.pricedCalls, 2);
+    assert.equal(globalMetrics.summary.cost.unpricedCalls, 2);
+    assert.ok(Math.abs(globalMetrics.summary.cost.total - 0.89) < 1e-12);
+    assert.equal(globalMetrics.daily.length, 1);
+    assert.ok(Math.abs(globalMetrics.daily[0].cost.total - 0.89) < 1e-12);
+
+    const convMap = new Map(globalMetrics.conversations.map((c) => [c.conversationId, c]));
+    assert.ok(Math.abs(convMap.get(convMixed).cost.total - 0.89) < 1e-12);
+    assert.equal(convMap.get(convUnpriced).cost.total, null);
   });
 });

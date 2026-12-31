@@ -83,7 +83,7 @@
             <div id="chart-tooltip" class="chart-tooltip hidden"></div>
           </div>
 
-          <!-- Seamless 4-metric architectural dock -->
+          <!-- Seamless 5-metric architectural dock -->
           <div class="metric-dock" role="tablist" aria-label="核心指标切换">
             <button type="button" class="dock-cell active" data-metric="speed" role="tab" aria-selected="true">
               <span class="dock-label">输出速度</span>
@@ -105,13 +105,32 @@
               <span class="dock-val" id="dock-tokens-val">—</span>
               <span class="dock-sub" id="dock-tokens-sub">—</span>
             </button>
+            <button type="button" class="dock-cell dock-cell-cost" data-metric="cost" role="tab" aria-selected="false">
+              <div class="dock-cost-head">
+                <span class="dock-label">估算费用</span>
+                <span class="dock-val" id="dock-cost-val">—</span>
+              </div>
+              <span class="dock-sub" id="dock-cost-sub">—</span>
+            </button>
           </div>
         </section>
 
-        <!-- Open Section: Token Composition -->
-        <section class="section" aria-label="Token 构成">
+        <!-- Open Section: Official Reference Pricing (shown only when Cost metric is active) -->
+        <section id="pricing-section" class="section hidden" aria-label="官方参考定价">
           <div class="section-head">
-            <h2 class="section-title">Token 构成</h2>
+            <div class="section-head-left">
+              <h2 class="section-title">官方参考定价</h2>
+              <span id="pricing-meta" class="section-meta"></span>
+            </div>
+            <button type="button" id="btn-pricing-toggle" class="subtle-action">全部价目表</button>
+          </div>
+          <div id="pricing-list" class="pricing-list"></div>
+        </section>
+
+        <!-- Open Section: Token / Cost Composition -->
+        <section class="section" aria-label="Token 与费用构成">
+          <div class="section-head">
+            <h2 id="comp-title" class="section-title">Token 构成</h2>
             <span id="comp-total" class="section-meta"></span>
           </div>
           <div id="comp-bar" class="comp-bar" role="img" aria-label="Token 占比条"></div>

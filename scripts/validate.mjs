@@ -33,6 +33,7 @@ const RUNTIME_FILES = [
   'sidecars/token_metrics/sidecar.json',
   'sidecars/token_metrics/package.json',
   'sidecars/token_metrics/main.mjs',
+  'sidecars/token_metrics/pricing.mjs',
   'sidecars/token_metrics/parser.mjs',
   'sidecars/token_metrics/index.html',
   'sidecars/token_metrics/styles.css',
@@ -92,6 +93,7 @@ assert.equal(rootPkg.version, pluginJson.version, 'root package.json version mis
 // 4. Syntax check all JavaScript modules
 const jsFiles = [
   'sidecars/token_metrics/main.mjs',
+  'sidecars/token_metrics/pricing.mjs',
   'sidecars/token_metrics/parser.mjs',
   'sidecars/token_metrics/app.js',
   'scripts/validate.mjs',
@@ -106,6 +108,7 @@ for (const rel of jsFiles) {
 // 5. Security & read-only invariants on sidecar runtime files
 const runtimeCodeFiles = [
   'sidecars/token_metrics/main.mjs',
+  'sidecars/token_metrics/pricing.mjs',
   'sidecars/token_metrics/parser.mjs',
   'sidecars/token_metrics/index.html',
   'sidecars/token_metrics/styles.css',
