@@ -1038,11 +1038,10 @@
       .join('');
   }
 
-  function renderConversations(convs, totalDbCount) {
+  function renderConversations(convs) {
     $('turns-section').classList.add('hidden');
     $('convs-section').classList.remove('hidden');
 
-    $('convs-count').textContent = `${convs.length} / ${totalDbCount}`;
     const sortLabels = { recent: '按最近', tokens: '按用量', cost: '按费用' };
     $('btn-sort-convs').textContent = sortLabels[state.convsSortBy] || '按最近';
 
@@ -1176,7 +1175,7 @@
     if (data.scope === 'current') {
       renderTurns(data.turns || []);
     } else {
-      renderConversations(data.conversations || [], data.totalDbCount || 0);
+      renderConversations(data.conversations || []);
     }
   }
 
@@ -1248,12 +1247,12 @@
     const order = ['recent', 'tokens', 'cost'];
     const nextIdx = (order.indexOf(state.convsSortBy) + 1) % order.length;
     state.convsSortBy = order[nextIdx];
-    if (state.data) renderConversations(state.data.conversations || [], state.data.totalDbCount || 0);
+    if (state.data) renderConversations(state.data.conversations || []);
   });
 
   $('btn-convs-more').addEventListener('click', () => {
     state.convsExpanded = !state.convsExpanded;
-    if (state.data) renderConversations(state.data.conversations || [], state.data.totalDbCount || 0);
+    if (state.data) renderConversations(state.data.conversations || []);
   });
 
   document.addEventListener('visibilitychange', () => {
